@@ -17,7 +17,8 @@
  * `watch` through API-level inline config (tsdown workspace mode fills inline
  * keys under each package's file config, and no package config defines it).
  */
-import { globSync, readFileSync } from 'node:fs'
+import { globSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'tsdown'
@@ -33,13 +34,24 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url))
  * @param root - repository root containing the grouped package directories.
  * @returns workspace-relative plugin package directories.
  */
-export function discoverPluginDirs(root = repoRoot): string[] {
+export async function discoverPluginDirs(root = repoRoot): Promise<string[]> {
+  const manifestPaths = globSync('packages/*/*/package.json', { cwd: root }).sort()
+  const results = await Promise.all(
+    manifestPaths.map(async (manifestPath) => {
+      const content = await readFile(join(root, manifestPath), 'utf8')
+      const manifest = JSON.parse(content) as {
+        dsh?: { client?: { platform?: unknown } }
+      }
+      if (manifest.dsh?.client?.platform === 'web') {
+        return dirname(manifestPath).split(sep).join('/')
+      }
+      return null
+    })
+  )
+
   const dirs: string[] = []
-  for (const manifestPath of globSync('packages/*/*/package.json', { cwd: root }).sort()) {
-    const manifest = JSON.parse(readFileSync(join(root, manifestPath), 'utf8')) as {
-      dsh?: { client?: { platform?: unknown } }
-    }
-    if (manifest.dsh?.client?.platform === 'web') dirs.push(dirname(manifestPath).split(sep).join('/'))
+  for (const dir of results) {
+    if (dir !== null) dirs.push(dir)
   }
   return dirs
 }
@@ -88,7 +100,7 @@ export async function watchClientPlugins(
 const invokedPath = process.argv[1]
 const isMain = invokedPath !== undefined && import.meta.url === pathToFileURL(resolve(invokedPath)).href
 if (isMain) {
-  const pluginDirs = discoverPluginDirs()
+  const pluginDirs = await discoverPluginDirs()
   if (pluginDirs.length === 0) {
     console.error('dev-web: no dsh.client (platform "web") packages found under packages/')
     process.exit(1)

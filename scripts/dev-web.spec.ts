@@ -18,7 +18,7 @@ it('discovers dsh.client packages with sibling roles', async () => {
       },
     }))
 
-    expect(discoverPluginDirs(root)).toEqual(['packages/client/current'])
+    expect(await discoverPluginDirs(root)).toEqual(['packages/client/current'])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
