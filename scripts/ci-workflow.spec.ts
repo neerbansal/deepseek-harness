@@ -1,14 +1,31 @@
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import * as yaml from 'js-yaml'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, beforeAll } from 'vitest'
 
 const root = resolve(import.meta.dirname, '..')
 const runnerPrivatePnpmDestination = '${{ runner.temp }}/setup-pnpm'
 
+const workflowCache = new Map<string, Promise<Record<string, unknown>>>()
+let vitestConfigCache: Promise<string> | undefined
+
+beforeAll(async () => {
+  await Promise.all([
+    loadWorkflow('.github/workflows/ci.yml'),
+    loadWorkflow('.github/workflows/e2b-e2e.yml'),
+    loadWorkflow('.github/workflows/python-release.yml'),
+    loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml'),
+    loadWorkflow('.gitlab-ci.yml'),
+    loadWorkflow('.github/workflows/issue-lifecycle.yml'),
+    loadWorkflow('.github/workflows/issue-policy.yml'),
+    loadWorkflow('lefthook.yml'),
+    loadVitestConfig(),
+  ])
+})
+
 describe('CI workflow', () => {
-  it('isolates every pnpm action setup destination per runner', () => {
-    const workflow: unknown = yaml.load(readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8'))
+  it('isolates every pnpm action setup destination per runner', async () => {
+    const workflow = await loadWorkflow('.github/workflows/ci.yml')
     if (!isRecord(workflow) || !isRecord(workflow.jobs)) throw new TypeError('CI workflow must define jobs')
 
     const setups = Object.entries(workflow.jobs).flatMap(([jobName, job]) => {
@@ -27,8 +44,8 @@ describe('CI workflow', () => {
     }
   })
 
-  it('keeps a required Wine Windows job, a non-blocking native Windows job with failover, and a master-only standby', () => {
-    const workflow = loadWorkflow('.github/workflows/ci.yml')
+  it('keeps a required Wine Windows job, a non-blocking native Windows job with failover, and a master-only standby', async () => {
+    const workflow = await loadWorkflow('.github/workflows/ci.yml')
     if (!isRecord(workflow.jobs)
       || !isRecord(workflow.jobs.windows)
       || !isRecord(workflow.jobs['windows-native'])
@@ -105,8 +122,8 @@ describe('CI workflow', () => {
     expect(aggregate['runs-on']).toContain('vm-backup')
   })
 
-  it('exempts push from cancellation, so one master merge does not cancel the running drill', () => {
-    const workflow = loadWorkflow('.github/workflows/ci.yml')
+  it('exempts push from cancellation, so one master merge does not cancel the running drill', async () => {
+    const workflow = await loadWorkflow('.github/workflows/ci.yml')
     if (!isRecord(workflow.jobs) || !isRecord(workflow.concurrency)) {
       throw new TypeError('CI workflow must define jobs and a workflow-level concurrency block')
     }
@@ -172,16 +189,16 @@ describe('CI workflow', () => {
     }
   })
 
-  it('keeps supported LSP source under native Windows coverage', () => {
-    const config = readFileSync(resolve(root, 'vitest.config.ts'), 'utf8')
+  it('keeps supported LSP source under native Windows coverage', async () => {
+    const config = await loadVitestConfig()
 
     expect(config).not.toContain('packages/lsp/lsp-stdio/src/connection.ts')
     expect(config).not.toContain('packages/lsp/lsp-stdio/src/index.ts')
     expect(config).not.toContain('packages/lsp/lsp-stdio/src/instance.ts')
   })
 
-  it('requires one release-shaped Python runtime target on every pull request', () => {
-    const workflow = loadWorkflow('.github/workflows/ci.yml')
+  it('requires one release-shaped Python runtime target on every pull request', async () => {
+    const workflow = await loadWorkflow('.github/workflows/ci.yml')
     const pythonRuntime = workflowJob(workflow, 'python-runtime')
     const aggregate = workflowJob(workflow, 'all-checks-passed')
     if (!Array.isArray(aggregate.needs)) {
@@ -200,8 +217,8 @@ describe('CI workflow', () => {
     expect(aggregate.needs).toContain('python-runtime')
   })
 
-  it('keeps every Vitest project process-isolated on native Windows', () => {
-    const config = readFileSync(resolve(root, 'vitest.config.ts'), 'utf8')
+  it('keeps every Vitest project process-isolated on native Windows', async () => {
+    const config = await loadVitestConfig()
 
     expect(config).not.toContain("pool: process.platform === 'win32' ? 'threads' : 'forks'")
     expect(config.match(/pool: 'forks'/g)).toHaveLength(2)
@@ -209,8 +226,8 @@ describe('CI workflow', () => {
 })
 
 describe('E2B e2e workflow', () => {
-  it('is manual-only and fails loud before running the focused live suite', () => {
-    const workflow = loadWorkflow('.github/workflows/e2b-e2e.yml')
+  it('is manual-only and fails loud before running the focused live suite', async () => {
+    const workflow = await loadWorkflow('.github/workflows/e2b-e2e.yml')
     expect(workflow.on).toEqual({ workflow_dispatch: null })
     if (!isRecord(workflow.jobs) || !isRecord(workflow.jobs.e2b) || !Array.isArray(workflow.jobs.e2b.steps)) {
       throw new TypeError('E2B e2e workflow must define the e2b job steps')
@@ -236,8 +253,8 @@ describe('E2B e2e workflow', () => {
 })
 
 describe('Python release workflows', () => {
-  it('keeps complete wheel validation separate from protected public publication', () => {
-    const workflow = loadWorkflow('.github/workflows/python-release.yml')
+  it('keeps complete wheel validation separate from protected public publication', async () => {
+    const workflow = await loadWorkflow('.github/workflows/python-release.yml')
     const dispatch = workflowEvent(workflow, 'workflow_dispatch')
     const pullRequest = workflowEvent(workflow, 'pull_request')
     const build = workflowJob(workflow, 'build')
@@ -314,8 +331,8 @@ describe('Python release workflows', () => {
     expect(sdkHashes).toMatchObject({ run: 'cd dist && sha256sum -c SHA256SUMS' })
   })
 
-  it('exposes the native wheel builder to the release caller with normalized versions', () => {
-    const workflow = loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml')
+  it('exposes the native wheel builder to the release caller with normalized versions', async () => {
+    const workflow = await loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml')
     const call = workflowEvent(workflow, 'workflow_call')
     const plan = workflowJob(workflow, 'plan')
     const build = workflowJob(workflow, 'build')
@@ -352,8 +369,8 @@ describe('Python release workflows', () => {
     expect(JSON.stringify(manylinuxSmoke)).toContain('-e DSH_TELEMETRY_DISABLED')
   })
 
-  it('uses the shared macOS deployment-target check in GitLab', () => {
-    const workflow = loadWorkflow('.gitlab-ci.yml')
+  it('uses the shared macOS deployment-target check in GitLab', async () => {
+    const workflow = await loadWorkflow('.gitlab-ci.yml')
     const runtimeWheel = workflow['.runtime-wheel']
     if (!isRecord(runtimeWheel) || !Array.isArray(runtimeWheel.script)) {
       throw new TypeError('GitLab CI must define the runtime wheel script')
@@ -372,12 +389,12 @@ describe('Python release workflows', () => {
 })
 
 describe('Issue lifecycle workflow', () => {
-  it('uses explicit review handoff events without rerunning when a draft becomes ready', () => {
-    const lifecycle = loadWorkflow('.github/workflows/issue-lifecycle.yml')
+  it('uses explicit review handoff events without rerunning when a draft becomes ready', async () => {
+    const lifecycle = await loadWorkflow('.github/workflows/issue-lifecycle.yml')
     const lifecyclePullRequest = workflowEvent(lifecycle, 'pull_request')
     const lifecycleReview = workflowEvent(lifecycle, 'pull_request_review')
     const lifecycleJob = workflowJob(lifecycle, 'lifecycle')
-    const policy = loadWorkflow('.github/workflows/issue-policy.yml')
+    const policy = await loadWorkflow('.github/workflows/issue-policy.yml')
     const policyPullRequest = workflowEvent(policy, 'pull_request')
 
     expect(lifecyclePullRequest.types).not.toContain('ready_for_review')
@@ -391,8 +408,8 @@ describe('Issue lifecycle workflow', () => {
 })
 
 describe('Git hooks', () => {
-  it('leaves frozen Agent Note sidecars to the archive verifier', () => {
-    const lefthook = loadWorkflow('lefthook.yml')
+  it('leaves frozen Agent Note sidecars to the archive verifier', async () => {
+    const lefthook = await loadWorkflow('lefthook.yml')
 
     for (const hookName of ['pre-commit', 'pre-merge-commit']) {
       const hook = lefthook[hookName]
@@ -408,10 +425,25 @@ describe('Git hooks', () => {
   })
 })
 
-function loadWorkflow(path: string): Record<string, unknown> {
-  const workflow: unknown = yaml.load(readFileSync(resolve(root, path), 'utf8'))
-  if (!isRecord(workflow)) throw new TypeError(`${path} must define a workflow`)
-  return workflow
+async function loadWorkflow(path: string): Promise<Record<string, unknown>> {
+  if (workflowCache.has(path)) {
+    return workflowCache.get(path)!
+  }
+  const promise = readFile(resolve(root, path), 'utf8').then(content => {
+    const workflow: unknown = yaml.load(content)
+    if (!isRecord(workflow)) throw new TypeError(`${path} must define a workflow`)
+    return workflow
+  })
+  workflowCache.set(path, promise)
+  return promise
+}
+
+async function loadVitestConfig(): Promise<string> {
+  if (vitestConfigCache) {
+    return vitestConfigCache
+  }
+  vitestConfigCache = readFile(resolve(root, 'vitest.config.ts'), 'utf8')
+  return vitestConfigCache
 }
 
 function workflowEvent(workflow: Record<string, unknown>, event: string): Record<string, unknown> {
