@@ -7,7 +7,7 @@
  * symlinked instruction files are deduped.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { promises as fsPromises } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import type { Nodes } from 'mdast'
 import { markdownHeadingLines, parseMarkdown, visitMarkdown } from './markdown.ts'
@@ -139,14 +139,16 @@ export function documentAnchors(source: string): Set<string> {
  * shared across all scanned sources so a target parses once.
  * @returns the memoized absolute-path → anchor-set lookup.
  */
-export function anchorCache(): (absPath: string) => Set<string> {
-  const cache = new Map<string, Set<string>>()
+export function anchorCache(): (absPath: string) => Promise<Set<string>> {
+  const cache = new Map<string, Promise<Set<string>>>()
   return (absPath) => {
     const hit = cache.get(absPath)
     if (hit) return hit
-    const anchors = documentAnchors(readFileSync(absPath, 'utf8'))
-    cache.set(absPath, anchors)
-    return anchors
+    const promise = fsPromises.readFile(absPath, 'utf8').then((content) => {
+      return documentAnchors(content)
+    })
+    cache.set(absPath, promise)
+    return promise
   }
 }
 
@@ -161,56 +163,72 @@ export function anchorCache(): (absPath: string) => Set<string> {
  * @param scanRoot - repository root violations are reported relative to.
  * @returns one entry per broken link, in document order.
  */
-export function findViolations(
+export async function findViolations(
   absPath: string,
-  anchorsOf: (abs: string) => Set<string>,
+  anchorsOf: (abs: string) => Promise<Set<string>>,
   scanRoot: string = root,
-): Violation[] {
+): Promise<Violation[]> {
   const file = relative(scanRoot, absPath)
   const dir = dirname(absPath)
-  const source = readFileSync(absPath, 'utf8')
+  const source = await fsPromises.readFile(absPath, 'utf8')
   const tree = parseMarkdown(source)
   const out: Violation[] = []
+  const checks: Promise<void>[] = []
 
-  const check = (url: string, node: Nodes): void => {
+  const check = async (url: string, node: Nodes): Promise<void> => {
     if (isExternal(url)) return
     const target = pathPart(url)
     const resolved = target === '' ? absPath : resolve(dir, target)
-    if (!existsSync(resolved)) {
+    try {
+      await fsPromises.access(resolved)
+    } catch {
       out.push({ file, line: node.position?.start.line ?? 0, url, reason: 'target' })
       return
     }
     const fragment = fragmentPart(url)
     if (fragment === null || !resolved.endsWith('.md')) return
-    if (!anchorsOf(resolved).has(fragment)) {
+    const anchors = await anchorsOf(resolved)
+    if (!anchors.has(fragment)) {
       out.push({ file, line: node.position?.start.line ?? 0, url, reason: 'anchor' })
     }
   }
 
   visitMarkdown(tree, (node: Nodes): void => {
     if ((node.type === 'link' || node.type === 'image' || node.type === 'definition') && 'url' in node) {
-      check(node.url, node)
+      checks.push(check(node.url, node))
     }
   })
+
+  await Promise.all(checks)
+  out.sort((a, b) => a.line - b.line)
   return out
 }
 
 // Run only when invoked as a script, not when imported by the spec.
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
-  // Archived notes remain valid link targets, but their historical outbound links are frozen.
-  const files = uniqueRepoFiles(root, PATTERNS, isArchivedAgentNotePath)
-  const anchorsOf = anchorCache()
-  const all = files.flatMap(file => findViolations(file.abs, anchorsOf))
-  const checked = files.length
+  (async () => {
+    // Archived notes remain valid link targets, but their historical outbound links are frozen.
+    const files = uniqueRepoFiles(root, PATTERNS, isArchivedAgentNotePath)
+    const anchorsOf = anchorCache()
+    const results = []
+    const chunkSize = 100
+    for (let i = 0; i < files.length; i += chunkSize) {
+      const chunk = files.slice(i, i + chunkSize)
+      const chunkResults = await Promise.all(chunk.map(file => findViolations(file.abs, anchorsOf)))
+      results.push(...chunkResults)
+    }
+    const all = results.flat()
+    const checked = files.length
 
-  if (all.length === 0) {
-    console.log(`verify-md-links: ${checked} file(s) checked, all relative cross-links and fragments resolve.`)
-    process.exit(0)
-  }
+    if (all.length === 0) {
+      console.log(`verify-md-links: ${checked} file(s) checked, all relative cross-links and fragments resolve.`)
+      process.exit(0)
+    }
 
-  console.error('verify-md-links: broken relative cross-links found:')
-  for (const v of all) {
-    console.error(`  ${v.file}:${v.line}  ${v.url}  (${v.reason === 'target' ? 'target does not exist' : 'no such anchor in target'})`)
-  }
-  process.exit(1)
+    console.error('verify-md-links: broken relative cross-links found:')
+    for (const v of all) {
+      console.error(`  ${v.file}:${v.line}  ${v.url}  (${v.reason === 'target' ? 'target does not exist' : 'no such anchor in target'})`)
+    }
+    process.exit(1)
+  })()
 }

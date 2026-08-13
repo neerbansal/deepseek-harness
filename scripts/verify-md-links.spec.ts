@@ -26,8 +26,9 @@ function layout(files: Record<string, string>): string {
   return root
 }
 
-function violationsIn(root: string, rel: string): { url: string; reason: string }[] {
-  return findViolations(join(root, rel), anchorCache(), root).map(({ url, reason }) => ({ url, reason }))
+async function violationsIn(root: string, rel: string): Promise<{ url: string; reason: string }[]> {
+  const violations = await findViolations(join(root, rel), anchorCache(), root)
+  return violations.map(({ url, reason }) => ({ url, reason }))
 }
 
 describe('documentAnchors', () => {
@@ -74,35 +75,35 @@ describe('documentAnchors', () => {
 })
 
 describe('findViolations fragments', () => {
-  it('accepts resolving same-file and cross-file fragments, non-md fragments, and externals', () => {
+  it('accepts resolving same-file and cross-file fragments, non-md fragments, and externals', async () => {
     const root = layout({
       'a.md': '# A\n\n## Deferred work\n\n[self](#deferred-work) [b](b.md#part-two) [code](x.ts#L10) [ext](https://x.example/#frag)\n',
       'b.md': '# B\n\n## Part two\n',
       'x.ts': 'export {}\n',
     })
-    expect(violationsIn(root, 'a.md')).toEqual([])
+    expect(await violationsIn(root, 'a.md')).toEqual([])
   })
 
-  it('rejects a same-file fragment that names no heading or <a id>', () => {
+  it('rejects a same-file fragment that names no heading or <a id>', async () => {
     const root = layout({ 'a.md': '# A\n\n[gone](#deferred-work)\n' })
-    expect(violationsIn(root, 'a.md')).toEqual([{ url: '#deferred-work', reason: 'anchor' }])
+    expect(await violationsIn(root, 'a.md')).toEqual([{ url: '#deferred-work', reason: 'anchor' }])
   })
 
-  it('rejects a case-variant fragment: element ids are case-sensitive', () => {
+  it('rejects a case-variant fragment: element ids are case-sensitive', async () => {
     const root = layout({ 'a.md': '# A\n\n## Default Loop\n\n[case](#Default-Loop)\n' })
-    expect(violationsIn(root, 'a.md')).toEqual([{ url: '#Default-Loop', reason: 'anchor' }])
+    expect(await violationsIn(root, 'a.md')).toEqual([{ url: '#Default-Loop', reason: 'anchor' }])
   })
 
-  it('rejects a cross-file fragment missing from the target document', () => {
+  it('rejects a cross-file fragment missing from the target document', async () => {
     const root = layout({
       'a.md': '# A\n\n[stale](b.md#old-heading)\n',
       'b.md': '# B\n\n## New heading\n',
     })
-    expect(violationsIn(root, 'a.md')).toEqual([{ url: 'b.md#old-heading', reason: 'anchor' }])
+    expect(await violationsIn(root, 'a.md')).toEqual([{ url: 'b.md#old-heading', reason: 'anchor' }])
   })
 
-  it('still rejects a missing target file, reported as target not anchor', () => {
+  it('still rejects a missing target file, reported as target not anchor', async () => {
     const root = layout({ 'a.md': '# A\n\n[ghost](missing.md#anything)\n' })
-    expect(violationsIn(root, 'a.md')).toEqual([{ url: 'missing.md#anything', reason: 'target' }])
+    expect(await violationsIn(root, 'a.md')).toEqual([{ url: 'missing.md#anything', reason: 'target' }])
   })
 })
