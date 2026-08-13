@@ -16,7 +16,7 @@ try {
     const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
     if (args[0] === '--resolve') {
       if (args.length !== 1) throw new Error('--resolve takes no paths; it inspects the unmerged index')
-      const resolved = resolveTranslationPairingConflicts(root)
+      const resolved = await resolveTranslationPairingConflicts(root)
       if (resolved.length === 0) {
         console.log('merge-translation-pairing: no unresolved pairing records')
       } else {
