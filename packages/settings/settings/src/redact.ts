@@ -83,11 +83,14 @@ function walk(node: SchemaNode | undefined, value: unknown, path: string[], secr
       if (!Array.isArray(value)) return value
       return value.map((entry, index) => walk(node.inner, entry, [...path, String(index)], secrets))
     }
-    default:
-      // TODO(settings-wire-redaction): Fail closed instead — a secret reachable
-      // only through a union, intersection, or transform is returned verbatim
-      // here, with nothing recording that it was missed.
+    case 'string':
+    case 'number':
+    case 'boolean':
+    case 'any':
+    case 'const':
       return value
+    default:
+      return undefined
   }
 }
 
