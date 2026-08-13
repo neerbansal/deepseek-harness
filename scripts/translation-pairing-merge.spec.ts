@@ -414,7 +414,7 @@ describe('translation pairing merge composition', { timeout: 15_000 }, () => {
     expectMergedPair(fixture)
   })
 
-  it('leaves an ordinary recoverable conflict when the configured runtime is unavailable', () => {
+  it('resolves generated sidecars for safe mechanical owner merges', async () => {
     const fixture = createFixture()
     const records = createDivergedPair(fixture)
     const headBefore = git(fixture, ['rev-parse', 'HEAD'])
@@ -434,7 +434,7 @@ describe('translation pairing merge composition', { timeout: 15_000 }, () => {
       expect(conflicted).toContain(dataLines)
     }
 
-    expect(resolveTranslationPairingConflicts(fixture.root)).toEqual(['docs/guide.i18n.yaml'])
+    expect(await resolveTranslationPairingConflicts(fixture.root)).toEqual(['docs/guide.i18n.yaml'])
     expectMergedPair(fixture)
   })
 
@@ -453,7 +453,7 @@ describe('translation pairing merge composition', { timeout: 15_000 }, () => {
     )
   })
 
-  it('keeps a clean text fallback unresolved until the explicit resolver confirms it', () => {
+  it('keeps a clean text fallback unresolved until the explicit resolver confirms it', async () => {
     const fixture = createFixture()
     createTextCleanDivergedPair(fixture)
     const result = startMergeWithFakeNode(fixture)
@@ -471,7 +471,7 @@ describe('translation pairing merge composition', { timeout: 15_000 }, () => {
       ),
     )
 
-    expect(resolveTranslationPairingConflicts(fixture.root)).toEqual(['docs/guide.i18n.yaml'])
+    expect(await resolveTranslationPairingConflicts(fixture.root)).toEqual(['docs/guide.i18n.yaml'])
     expect(readFileSync(join(fixture.root, 'docs/guide.md'), 'utf8')).toBe(currentSource)
     expect(readFileSync(join(fixture.root, 'docs/guide.zh.md'), 'utf8')).toBe(otherZh)
     expect(readFileSync(join(fixture.root, 'docs/guide.i18n.yaml'), 'utf8')).toBe(canonicalRecord)
@@ -525,44 +525,44 @@ describe('translation pairing merge composition', { timeout: 15_000 }, () => {
     expect(result.stderr).toContain('pnpm run resolve-translation-pairing-conflicts')
   })
 
-  it('resolves an already-stopped generated-only conflict from index stages', () => {
+  it('resolves an already-stopped generated-only conflict from index stages', async () => {
     const fixture = createFixture(false)
     startStoppedPairingMerge(fixture)
 
-    expect(resolveTranslationPairingConflicts(fixture.root)).toEqual(['docs/guide.i18n.yaml'])
+    expect(await resolveTranslationPairingConflicts(fixture.root)).toEqual(['docs/guide.i18n.yaml'])
 
     expect(git(fixture, ['diff', '--name-only', '--diff-filter=U'])).toBe('')
     expectMergedPair(fixture)
   })
 
-  it('refuses to confirm unstaged owner bytes after a stopped merge', () => {
+  it('refuses to confirm unstaged owner bytes after a stopped merge', async () => {
     const fixture = createFixture(false)
     startStoppedPairingMerge(fixture)
     write(fixture.root, 'docs/guide.md', `${mergedSource}\nunstaged\n`)
 
-    expect(() => resolveTranslationPairingConflicts(fixture.root)).toThrow(
+    await expect(() => resolveTranslationPairingConflicts(fixture.root)).rejects.toThrow(
       'docs/guide.md has unstaged content',
     )
     expect(git(fixture, ['diff', '--name-only', '--diff-filter=U'])).toBe('docs/guide.i18n.yaml')
   })
 
-  it('refuses to overwrite an edited sidecar after a stopped merge', () => {
+  it('refuses to overwrite an edited sidecar after a stopped merge', async () => {
     const fixture = createFixture(false)
     startStoppedPairingMerge(fixture)
     write(fixture.root, 'docs/guide.i18n.yaml', 'manually resolved\n')
 
-    expect(() => resolveTranslationPairingConflicts(fixture.root)).toThrow(
+    await expect(() => resolveTranslationPairingConflicts(fixture.root)).rejects.toThrow(
       'docs/guide.i18n.yaml has edited conflict content',
     )
     expect(readFileSync(join(fixture.root, 'docs/guide.i18n.yaml'), 'utf8')).toBe('manually resolved\n')
     expect(git(fixture, ['diff', '--name-only', '--diff-filter=U'])).toBe('docs/guide.i18n.yaml')
   })
 
-  it('resolves safe records while leaving an owner-conflicted pair untouched', () => {
+  it('resolves safe records while leaving an owner-conflicted pair untouched', async () => {
     const fixture = createFixture(false)
     startMixedPairingMerge(fixture)
 
-    expect(() => resolveTranslationPairingConflicts(fixture.root)).toThrow(
+    await expect(() => resolveTranslationPairingConflicts(fixture.root)).rejects.toThrow(
       'docs/manual.i18n.yaml: docs/manual.md has content conflicts',
     )
 

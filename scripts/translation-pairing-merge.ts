@@ -2,6 +2,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
@@ -289,7 +290,7 @@ function assertUneditedSidecar(
  * @param root - Repository root with an in-progress merge-like operation.
  * @returns Repository-relative sidecar paths resolved and staged.
  */
-export function resolveTranslationPairingConflicts(root: string): string[] {
+export async function resolveTranslationPairingConflicts(root: string): Promise<string[]> {
   const resolutions: { path: string; record: string }[] = []
   const failures: { path: string; reason: string }[] = []
   for (const [metaPath, stages] of [...unmergedSidecars(root)].sort(([left], [right]) => left.localeCompare(right))) {
@@ -325,7 +326,7 @@ export function resolveTranslationPairingConflicts(root: string): string[] {
       failures.push({ path: metaPath, reason: error instanceof Error ? error.message : String(error) })
     }
   }
-  for (const resolution of resolutions) writeFileSync(join(root, resolution.path), resolution.record)
+  await Promise.all(resolutions.map(resolution => writeFile(join(root, resolution.path), resolution.record)))
   if (resolutions.length > 0) {
     runGit(root, ['add', '--', ...resolutions.map(resolution => resolution.path)], 'staging resolved pairing records')
   }
