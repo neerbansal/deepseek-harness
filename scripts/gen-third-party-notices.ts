@@ -243,6 +243,8 @@ export function claudeDistributionFromManifest(
   return { sdkVersion, claudeCodeVersion, payloads }
 }
 
+const virtualStoreCache = new Map<string, string[]>()
+
 /**
  * Resolve one package's manifest inside a pnpm virtual store. The prefix scan
  * matches ordinary `@scope+name@version` directory names; pnpm 11 truncates
@@ -257,11 +259,17 @@ export function claudeDistributionFromManifest(
  */
 export function virtualManifest(virtual: string, name: string): VirtualManifest | undefined {
   const prefix = `${name.replace('/', '+')}@`
-  const entry = readdirSync(virtual).find(dir => dir.startsWith(prefix))
+  let dirs = virtualStoreCache.get(virtual)
+  if (!dirs) {
+    dirs = readdirSync(virtual)
+    virtualStoreCache.set(virtual, dirs)
+  }
+
+  const entry = dirs.find(dir => dir.startsWith(prefix))
   if (entry !== undefined) {
     return JSON.parse(readFileSync(resolve(virtual, entry, 'node_modules', name, 'package.json'), 'utf8')) as VirtualManifest
   }
-  for (const dir of readdirSync(virtual)) {
+  for (const dir of dirs) {
     const candidate = resolve(virtual, dir, 'node_modules', name, 'package.json')
     if (existsSync(candidate)) {
       return JSON.parse(readFileSync(candidate, 'utf8')) as VirtualManifest
