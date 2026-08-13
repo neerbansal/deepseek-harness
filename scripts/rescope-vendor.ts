@@ -30,6 +30,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import fsPromises from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -592,7 +593,7 @@ export function exactEditState(text: string, find: string, replace: string, expe
   return hits === expect && landed === 0 ? 'pending' : 'invalid'
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const mode = args.includes('--apply') ? 'apply' : args.includes('--check') ? 'check' : 'dry'
   const reverse = args.includes('--reverse')
@@ -658,12 +659,26 @@ function main(): void {
   }
 
   if (mode !== 'dry') {
-    for (const check of POSTCONDITIONS) {
-      if (reverse) break
-      const path = resolve(root, check.file)
-      const hits = existsSync(path) ? readFileSync(path, 'utf8').split(check.text).length - 1 : -1
-      if (hits !== check.count) {
-        failures.push(`postcondition: ${check.file} has ${String(hits)} occurrence(s) of ${JSON.stringify(check.text)}, expected ${String(check.count)}`)
+    if (!reverse) {
+      const filesData = new Map<string, string | null>()
+      const uniqueFiles = Array.from(new Set(POSTCONDITIONS.map(c => c.file)))
+
+      await Promise.all(uniqueFiles.map(async (file) => {
+        const path = resolve(root, file)
+        try {
+          const content = await fsPromises.readFile(path, 'utf8')
+          filesData.set(file, content)
+        } catch {
+          filesData.set(file, null)
+        }
+      }))
+
+      for (const check of POSTCONDITIONS) {
+        const text = filesData.get(check.file)
+        const hits = text !== null && text !== undefined ? text.split(check.text).length - 1 : -1
+        if (hits !== check.count) {
+          failures.push(`postcondition: ${check.file} has ${String(hits)} occurrence(s) of ${JSON.stringify(check.text)}, expected ${String(check.count)}`)
+        }
       }
     }
     // The generic pass above already told us which files would still change,
@@ -686,5 +701,8 @@ function main(): void {
 
 // Importing this module for its exported classifier must not run the codemod.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  main()
+  main().catch(err => {
+    console.error(err)
+    process.exitCode = 1
+  })
 }
