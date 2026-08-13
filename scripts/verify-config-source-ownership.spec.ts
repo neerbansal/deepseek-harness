@@ -11,7 +11,7 @@ afterEach(() => {
 })
 
 describe('configuration source ownership gate', () => {
-  it('rejects inline endpoints in shipped bundle patches', () => {
+  it('rejects inline endpoints in shipped bundle patches', async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-config-source-ownership-'))
     roots.push(root)
     const directory = join(root, 'packages/bundle/base')
@@ -21,7 +21,7 @@ describe('configuration source ownership gate', () => {
       'config:\n  baseURL: !!js process.env.DEEPSEEK_SEARCH_BASE_URL\n',
     )
 
-    expect(collectConfigSourceOwnershipViolations(root)).toEqual([
+    expect(await collectConfigSourceOwnershipViolations(root)).toEqual([
       'packages/bundle/base/cordis.patch.yml:2: inlines a credential or endpoint from the environment.'
       + ' The adapter resolves apiKeyEnv through ctx.credentials and the endpoint through the'
       + ' environment snapshot; inlining here bypasses both ladders.',
