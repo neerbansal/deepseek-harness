@@ -30,6 +30,7 @@
 
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -592,7 +593,7 @@ export function exactEditState(text: string, find: string, replace: string, expe
   return hits === expect && landed === 0 ? 'pending' : 'invalid'
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const mode = args.includes('--apply') ? 'apply' : args.includes('--check') ? 'check' : 'dry'
   const reverse = args.includes('--reverse')
@@ -611,7 +612,7 @@ function main(): void {
   const planned: { edit: ExactEdit; path: string; find: string; replace: string }[] = []
   for (const edit of EXACT_EDITS) {
     const path = resolve(root, edit.file)
-    const before = readFileSync(path, 'utf8')
+    const before = await readFile(path, 'utf8')
     const find = reverse ? edit.replace : edit.find
     const replace = reverse ? edit.find : edit.replace
     const state = exactEditState(before, find, replace, edit.expect)
@@ -635,20 +636,25 @@ function main(): void {
     // Re-read per edit: two edits can target one file, and a stale snapshot
     // would let the second write discard the first.
     for (const { path, find, replace } of planned) {
-      writeFileSync(path, readFileSync(path, 'utf8').split(find).join(replace))
+      const before = await readFile(path, 'utf8')
+      await writeFile(path, before.split(find).join(replace))
     }
   }
 
-  for (const file of files) {
-    const path = resolve(root, file)
-    const before = readFileSync(path, 'utf8')
-    const { text: after, lines } = rewrite(before, file, all)
-    if (after === before) continue
-    outstanding.push(file)
-    const kind = classify(file)
-    const current = counts.get(kind) ?? { files: 0, lines: 0 }
-    counts.set(kind, { files: current.files + 1, lines: current.lines + lines })
-    if (mode === 'apply') writeFileSync(path, after)
+  const batchSize = 100
+  for (let i = 0; i < files.length; i += batchSize) {
+    const batch = files.slice(i, i + batchSize)
+    await Promise.all(batch.map(async (file) => {
+      const path = resolve(root, file)
+      const before = await readFile(path, 'utf8')
+      const { text: after, lines } = rewrite(before, file, all)
+      if (after === before) return
+      outstanding.push(file)
+      const kind = classify(file)
+      const current = counts.get(kind) ?? { files: 0, lines: 0 }
+      counts.set(kind, { files: current.files + 1, lines: current.lines + lines })
+      if (mode === 'apply') await writeFile(path, after)
+    }))
   }
 
   console.log(`rescope-vendor: ${mode}${reverse ? ' --reverse' : ''} over ${String(files.length)} tracked files`)
@@ -661,7 +667,7 @@ function main(): void {
     for (const check of POSTCONDITIONS) {
       if (reverse) break
       const path = resolve(root, check.file)
-      const hits = existsSync(path) ? readFileSync(path, 'utf8').split(check.text).length - 1 : -1
+      const hits = existsSync(path) ? (await readFile(path, 'utf8')).split(check.text).length - 1 : -1
       if (hits !== check.count) {
         failures.push(`postcondition: ${check.file} has ${String(hits)} occurrence(s) of ${JSON.stringify(check.text)}, expected ${String(check.count)}`)
       }
@@ -686,5 +692,8 @@ function main(): void {
 
 // Importing this module for its exported classifier must not run the codemod.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  main()
+  main().catch((err) => {
+    console.error(err)
+    process.exitCode = 1
+  })
 }
