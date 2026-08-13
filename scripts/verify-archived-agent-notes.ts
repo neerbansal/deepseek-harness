@@ -2,6 +2,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { AGENT_NOTE_CLASSES, agentNoteRoot } from './agent-note-tree.ts'
 import {
@@ -30,6 +31,7 @@ const kinds = new Set<string>()
 
 if (!existsSync(resolve(archiveRoot, 'AGENTS.md'))) errors.push('archived/AGENTS.md is required')
 const artifacts = new Map<string, Buffer>()
+const artifactReads: Promise<[string, Buffer]>[] = []
 for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
   if (entry.isFile()) {
     if (!allowedRootFiles.has(entry.name)) errors.push(`archived/${entry.name}: unexpected root file`)
@@ -50,8 +52,11 @@ for (const entry of readdirSync(archiveRoot, { withFileTypes: true })) {
       errors.push(`${rel}: archived kind directories contain regular files only`)
       continue
     }
-    artifacts.set(rel, readFileSync(resolve(archiveRoot, rel)))
+    artifactReads.push(readFile(resolve(archiveRoot, rel)).then(buffer => [rel, buffer]))
   }
+}
+for (const [rel, buffer] of await Promise.all(artifactReads)) {
+  artifacts.set(rel, buffer)
 }
 for (const kind of AGENT_NOTE_CLASSES) {
   if (!kinds.has(kind)) errors.push(`archived/${kind}/: required kind directory is missing`)
