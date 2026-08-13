@@ -158,6 +158,8 @@ describe('resolveConfig', () => {
       .toThrow('needs a string `section`')
     expect(() => resolveConfig({ section: 5 } as unknown as PlanModeConfig))
       .toThrow('needs a string `section`')
+    expect(() => resolveConfig({ section: null } as unknown as PlanModeConfig))
+      .toThrow('needs a string `section`')
     expect(() => resolveConfig({ section: '   ' }))
       .toThrow('needs a non-empty `section`')
   })
@@ -172,6 +174,11 @@ describe('resolveConfig', () => {
   it('rejects fields outside the plan policy config', () => {
     expect(() => resolveConfig({ section: TEST_PLAN_SECTION, tools: ['read'] } as unknown as PlanModeConfig))
       .toThrow('unknown key(s) tools — config is { section }')
+  })
+
+  it('reports multiple unknown keys in the error message', () => {
+    expect(() => resolveConfig({ section: TEST_PLAN_SECTION, tools: ['read'], extra: 'value' } as unknown as PlanModeConfig))
+      .toThrow('unknown key(s) tools, extra — config is { section }')
   })
 })
 
