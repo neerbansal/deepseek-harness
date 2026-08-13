@@ -609,12 +609,19 @@ describe('goal replay validation', () => {
     expect(() => foldGoal(session.events)).toThrow('not the next admitted round')
   })
 
-  it('rejects unsupported versions, operations, and extra top-level fields', () => {
+  it('rejects unsupported versions, operations, and missing or extra top-level fields', () => {
     expect(() => decodeGoalChange({ ...snapshotChange(), version: 2 })).toThrow('unsupported goal change version')
     expect(() => decodeGoalChange({ ...snapshotChange(), operation: 'explode' })).toThrow('operation is invalid')
+    expect(() => decodeGoalChange({ ...snapshotChange(), operation: 123 })).toThrow('operation is invalid')
     expect(() => decodeGoalChange({ ...snapshotChange(), extra: true })).toThrow('snapshot change must have exactly')
+    const missingSnapshot = snapshotChange() as any
+    delete missingSnapshot.createdAt
+    expect(() => decodeGoalChange(missingSnapshot)).toThrow('snapshot change must have exactly')
     expect(() => decodeGoalChange({
       kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: 'x', revision: 2 }, clearedAt: 1, extra: true,
+    })).toThrow('clear change must have exactly')
+    expect(() => decodeGoalChange({
+      kind: 'goal/change', version: 1, operation: 'clear', cleared: { id: 'x', revision: 2 },
     })).toThrow('clear change must have exactly')
   })
 
