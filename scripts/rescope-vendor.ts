@@ -29,7 +29,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, promises as fsp, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -592,7 +592,7 @@ export function exactEditState(text: string, find: string, replace: string, expe
   return hits === expect && landed === 0 ? 'pending' : 'invalid'
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const mode = args.includes('--apply') ? 'apply' : args.includes('--check') ? 'check' : 'dry'
   const reverse = args.includes('--reverse')
@@ -609,12 +609,17 @@ function main(): void {
   // means the mapping and the tree disagree, and a half-applied tree is worse
   // than an untouched one.
   const planned: { edit: ExactEdit; path: string; find: string; replace: string }[] = []
-  for (const edit of EXACT_EDITS) {
+
+  const editStates = await Promise.all(EXACT_EDITS.map(async (edit) => {
     const path = resolve(root, edit.file)
-    const before = readFileSync(path, 'utf8')
+    const before = await fsp.readFile(path, 'utf8')
     const find = reverse ? edit.replace : edit.find
     const replace = reverse ? edit.find : edit.replace
     const state = exactEditState(before, find, replace, edit.expect)
+    return { edit, path, find, replace, state }
+  }))
+
+  for (const { edit, path, find, replace, state } of editStates) {
     if (state === 'invalid') {
       failures.push(`exact edit ${edit.id}: ${edit.file} is neither pending nor cleanly applied (duplicated, partial, or moved)`)
       continue
@@ -635,20 +640,28 @@ function main(): void {
     // Re-read per edit: two edits can target one file, and a stale snapshot
     // would let the second write discard the first.
     for (const { path, find, replace } of planned) {
-      writeFileSync(path, readFileSync(path, 'utf8').split(find).join(replace))
+      await fsp.writeFile(path, (await fsp.readFile(path, 'utf8')).split(find).join(replace))
     }
   }
 
-  for (const file of files) {
-    const path = resolve(root, file)
-    const before = readFileSync(path, 'utf8')
-    const { text: after, lines } = rewrite(before, file, all)
-    if (after === before) continue
-    outstanding.push(file)
-    const kind = classify(file)
-    const current = counts.get(kind) ?? { files: 0, lines: 0 }
-    counts.set(kind, { files: current.files + 1, lines: current.lines + lines })
-    if (mode === 'apply') writeFileSync(path, after)
+  const chunkSize = 200
+  for (let i = 0; i < files.length; i += chunkSize) {
+    const chunk = files.slice(i, i + chunkSize)
+    const results = await Promise.all(chunk.map(async (file) => {
+      const path = resolve(root, file)
+      const before = await fsp.readFile(path, 'utf8')
+      const { text: after, lines } = rewrite(before, file, all)
+      if (after === before) return
+      if (mode === 'apply') await fsp.writeFile(path, after)
+      return { file, kind: classify(file), lines }
+    }))
+
+    for (const result of results) {
+      if (!result) continue
+      outstanding.push(result.file)
+      const current = counts.get(result.kind) ?? { files: 0, lines: 0 }
+      counts.set(result.kind, { files: current.files + 1, lines: current.lines + result.lines })
+    }
   }
 
   console.log(`rescope-vendor: ${mode}${reverse ? ' --reverse' : ''} over ${String(files.length)} tracked files`)
@@ -658,13 +671,15 @@ function main(): void {
   }
 
   if (mode !== 'dry') {
-    for (const check of POSTCONDITIONS) {
-      if (reverse) break
-      const path = resolve(root, check.file)
-      const hits = existsSync(path) ? readFileSync(path, 'utf8').split(check.text).length - 1 : -1
-      if (hits !== check.count) {
-        failures.push(`postcondition: ${check.file} has ${String(hits)} occurrence(s) of ${JSON.stringify(check.text)}, expected ${String(check.count)}`)
-      }
+    if (!reverse) {
+      await Promise.all(POSTCONDITIONS.map(async (check) => {
+        const path = resolve(root, check.file)
+        const exists = existsSync(path)
+        const hits = exists ? (await fsp.readFile(path, 'utf8')).split(check.text).length - 1 : -1
+        if (hits !== check.count) {
+          failures.push(`postcondition: ${check.file} has ${String(hits)} occurrence(s) of ${JSON.stringify(check.text)}, expected ${String(check.count)}`)
+        }
+      }))
     }
     // The generic pass above already told us which files would still change,
     // which in check mode is exactly the residue-and-idempotency signal.
@@ -686,5 +701,8 @@ function main(): void {
 
 // Importing this module for its exported classifier must not run the codemod.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  main()
+  main().catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+  })
 }
