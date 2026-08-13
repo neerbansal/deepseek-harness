@@ -9,8 +9,9 @@ import GoalService, {
   GoalId,
   decodeGoalChange,
   foldGoal,
+  goalChangeRef,
 } from '@deepseek-ai/dsh-goal'
-import type { GoalChangeMeta, GoalRef, GoalSnapshotChangeMeta } from '@deepseek-ai/dsh-goal'
+import type { GoalChangeMeta, GoalRef, GoalSnapshotChangeMeta, GoalClearChangeMeta } from '@deepseek-ai/dsh-goal'
 
 interface StubAgent {
   agent: Agent
@@ -508,6 +509,28 @@ describe('GoalService mutations', () => {
 })
 
 describe('goal replay validation', () => {
+  it('extracts stable refs from snapshot and clear operations', () => {
+    const snapshot = snapshotChange({
+      goal: {
+        id: GoalId('snapshot-ref-goal'),
+        revision: 42,
+        objective: 'validate ref',
+        phase: 'active',
+        maxGoalRounds: 1,
+      },
+    })
+    expect(goalChangeRef(snapshot)).toEqual({ id: 'snapshot-ref-goal', revision: 42 })
+
+    const clear: GoalClearChangeMeta = {
+      kind: 'goal/change',
+      version: 1,
+      operation: 'clear',
+      cleared: { id: GoalId('clear-ref-goal'), revision: 13 },
+      clearedAt: 12345,
+    }
+    expect(goalChangeRef(clear)).toEqual({ id: 'clear-ref-goal', revision: 13 })
+  })
+
   function snapshotChange(overrides: Partial<GoalSnapshotChangeMeta> = {}): GoalSnapshotChangeMeta {
     return {
       kind: 'goal/change',
