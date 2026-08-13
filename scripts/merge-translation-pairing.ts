@@ -1,7 +1,7 @@
 /** Git merge-driver and explicit conflict-resolver entrypoint for pairing records. */
 
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import {
   mergeTranslationPairingRecords,
   resolveTranslationPairingConflicts,
@@ -30,14 +30,19 @@ try {
       if (ancestorPath === undefined || currentPath === undefined || otherPath === undefined || metaPath === undefined) {
         throw new Error('merge-driver arguments are incomplete')
       }
+      const [ancestorRecord, currentRecord, otherRecord] = await Promise.all([
+        readFile(ancestorPath, 'utf8'),
+        readFile(currentPath, 'utf8'),
+        readFile(otherPath, 'utf8'),
+      ])
       const result = mergeTranslationPairingRecords(
         root,
         metaPath,
-        readFileSync(ancestorPath, 'utf8'),
-        readFileSync(currentPath, 'utf8'),
-        readFileSync(otherPath, 'utf8'),
+        ancestorRecord,
+        currentRecord,
+        otherRecord,
       )
-      writeFileSync(currentPath, result.record)
+      await writeFile(currentPath, result.record)
     }
   }
 } catch (error) {
