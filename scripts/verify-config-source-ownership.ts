@@ -4,7 +4,7 @@
  * @module scripts/verify-config-source-ownership
  */
 
-import { globSync, readFileSync } from 'node:fs'
+import { glob, readFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -23,12 +23,20 @@ const SHIPPED_CONFIG_GLOBS = [
 const INLINE_DENY = /^\s*(apiKey|baseURL|apiKeyEnv|authToken|headers)\s*:\s*!!js\b/
 
 /** Return every forbidden inline environment form in shipped configuration. */
-export function collectConfigSourceOwnershipViolations(root: string): string[] {
-  const failures: string[] = []
-  for (const glob of SHIPPED_CONFIG_GLOBS) {
-    for (const file of globSync(glob, { cwd: root })) {
+export async function collectConfigSourceOwnershipViolations(root: string): Promise<string[]> {
+  const files: string[] = []
+  for (const pattern of SHIPPED_CONFIG_GLOBS) {
+    for await (const file of glob(pattern, { cwd: root })) {
+      files.push(file)
+    }
+  }
+
+  const results = await Promise.all(
+    files.map(async file => {
+      const failures: string[] = []
       const rel = file.split(sep).join('/')
-      readFileSync(resolve(root, rel), 'utf8').split('\n').forEach((line, index) => {
+      const content = await readFile(resolve(root, rel), 'utf8')
+      content.split('\n').forEach((line, index) => {
         if (!INLINE_DENY.test(line)) return
         failures.push(
           `${rel}:${String(index + 1)}: inlines a credential or endpoint from the environment.`
@@ -36,13 +44,15 @@ export function collectConfigSourceOwnershipViolations(root: string): string[] {
           + ' environment snapshot; inlining here bypasses both ladders.',
         )
       })
-    }
-  }
-  return failures
+      return failures
+    })
+  )
+
+  return results.flat()
 }
 
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
-  const failures = collectConfigSourceOwnershipViolations(ROOT)
+  const failures = await collectConfigSourceOwnershipViolations(ROOT)
   if (failures.length > 0) {
     process.stderr.write('verify-config-source-ownership: configuration source ownership violated:\n')
     for (const failure of failures) process.stderr.write(`  ${failure}\n`)
