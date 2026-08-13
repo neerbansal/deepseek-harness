@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { flattenDiagnosticMessageText, parseConfigFileTextToJson } from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -72,18 +72,18 @@ function mergedRules(overrides: readonly unknown[], indexes: readonly number[]):
   return normalizedRules(merged)
 }
 
-describe('Oxlint repository rule fingerprint', () => {
-  const path = fileURLToPath(new URL('../.oxlintrc.json', import.meta.url))
-  const result = parseConfigFileTextToJson(path, readFileSync(path, 'utf8'))
-  if (result.error !== undefined) {
-    throw new Error(flattenDiagnosticMessageText(result.error.messageText, '\n'))
-  }
-  const parsed: unknown = result.config
-  if (!isRecord(parsed) || !Array.isArray(parsed.overrides)) {
-    throw new Error('.oxlintrc.json must contain an overrides array')
-  }
-  const overrides: readonly unknown[] = parsed.overrides
+const path = fileURLToPath(new URL('../.oxlintrc.json', import.meta.url))
+const result = parseConfigFileTextToJson(path, await readFile(path, 'utf8'))
+if (result.error !== undefined) {
+  throw new Error(flattenDiagnosticMessageText(result.error.messageText, '\n'))
+}
+const parsed: unknown = result.config
+if (!isRecord(parsed) || !Array.isArray(parsed.overrides)) {
+  throw new Error('.oxlintrc.json must contain an overrides array')
+}
+const overrides: readonly unknown[] = parsed.overrides
 
+describe('Oxlint repository rule fingerprint', () => {
   it('pins every override field', () => {
     expect(overrides).toHaveLength(8)
   })
