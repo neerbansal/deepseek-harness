@@ -274,7 +274,7 @@ function cloneJsonShaped(
       visiting.add(value)
       // TODO(settings-json-properties): Use property-safe construction here and
       // in mergeLayers so valid JSON keys such as "__proto__" remain own data.
-      const out: Record<string, unknown> = {}
+      const out: Record<string, unknown> = Object.create(null)
       for (const [key, entry] of Object.entries(value)) {
         if (entry === undefined) continue
         out[key] = clone(entry, `${path}.${key}`)
@@ -297,7 +297,7 @@ function cloneJsonShaped(
 function mergeLayers(under: unknown, over: unknown): unknown {
   if (over === undefined) return under
   if (!isPlainObject(under) || !isPlainObject(over)) return over
-  const merged: Record<string, unknown> = { ...under }
+  const merged: Record<string, unknown> = Object.assign(Object.create(null), under)
   for (const [key, value] of Object.entries(over)) {
     merged[key] = key in merged ? mergeLayers(merged[key], value) : value
   }
