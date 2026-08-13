@@ -6,6 +6,7 @@
  */
 
 import { existsSync, globSync, readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import { markdownHeadingLines, markdownProseLines, type MarkdownProseLine } from './markdown.ts'
 
@@ -279,16 +280,16 @@ for (const [pkg, contract] of Object.entries(SENTENCE_MODEL_EXPERIENCE)) {
   }
 }
 
-for (const packageJson of packageJsons) {
+await Promise.all(packageJsons.map(async (packageJson) => {
   const pkg = packageJson.slice(0, -'/package.json'.length)
   const readme = packageJson.replace(/package\.json$/, 'README.md')
   const abs = resolve(root, readme)
   if (!existsSync(abs)) {
     failures.push({ path: readme, message: 'missing package README' })
-    continue
+    return
   }
 
-  const text = readFileSync(abs, 'utf8')
+  const text = await readFile(abs, 'utf8')
   const rawLines = text.split('\n')
   const lines = markdownProseLines(text)
   const headings = markdownHeadingLines(text)
@@ -304,12 +305,12 @@ for (const packageJson of packageJsons) {
     } else {
       omittedSectionCount += 1
     }
-    continue
+    return
   }
   const nonCanonicalModelHeading = modelExperienceHeadings.find(heading => heading.depth !== 2 || heading.raw !== HEADING)
   if (nonCanonicalModelHeading !== undefined) {
     failures.push({ path: readme, message: `line ${nonCanonicalModelHeading.index}: non-canonical Model Experience heading ${JSON.stringify(nonCanonicalModelHeading.raw)}; use exactly ${JSON.stringify(HEADING)}` })
-    continue
+    return
   }
   const modelHeading = modelHeadings.at(0)
   if (modelHeading === undefined) {
@@ -317,11 +318,11 @@ for (const packageJson of packageJsons) {
       path: readme,
       message: `missing ${HEADING}`,
     })
-    continue
+    return
   }
   if (modelHeadings.length !== 1) {
     failures.push({ path: readme, message: `contains ${modelHeadings.length} copies of ${HEADING}` })
-    continue
+    return
   }
   const modelH2Index = h2Headings.indexOf(modelHeading)
   const limitationsH2Index = h2Headings.findIndex(heading => heading.depth === 2 && heading.raw === LIMITATIONS_HEADING)
@@ -331,11 +332,11 @@ for (const packageJson of packageJsons) {
         path: readme,
         message: `${HEADING} and ${LIMITATIONS_HEADING} must be the final two H2 sections, in that order`,
       })
-      continue
+      return
     }
   } else if (modelH2Index !== h2Headings.length - 1) {
     failures.push({ path: readme, message: `${HEADING} must be the final H2 when ${LIMITATIONS_HEADING} is absent` })
-    continue
+    return
   }
 
   const modelHeadingAt = lines.findIndex(line => line.index === modelHeading.index)
@@ -356,32 +357,32 @@ for (const packageJson of packageJsons) {
     if (content.length !== 3 || rawContent.length !== 3 || !pattern.test(sentence?.raw ?? '')) {
       const prefix = sentenceContract.kind === 'none' ? 'None, as ' : 'Indirectly, through '
       failures.push({ path: readme, message: `must contain exactly one sentence beginning ${JSON.stringify(prefix)} and ending with a period, followed by ${KV_CACHE_EFFECT_HEADING} and one non-empty paragraph` })
-      continue
+      return
     }
     if (kvCacheHeading?.raw !== KV_CACHE_EFFECT_HEADING
       || kvCacheEffect === undefined
       || /^#{1,6} /.test(kvCacheEffect.raw)
       || kvCacheEffect.raw.trim().length === 0) {
       failures.push({ path: readme, message: `line ${kvCacheHeading?.index ?? sentence?.index ?? modelHeading.index}: short Model Experience form requires exact ${KV_CACHE_EFFECT_HEADING} and one non-empty paragraph` })
-      continue
+      return
     }
     if (sentence === undefined
       || sentence.index !== modelHeading.index + 2
       || kvCacheHeading.index !== sentence.index + 2
       || kvCacheEffect.index !== kvCacheHeading.index + 2) {
       failures.push({ path: readme, message: 'short Model Experience sentence, KV-cache H4, and paragraph require one blank line between each element' })
-      continue
+      return
     }
     if (sentenceContract.kind === 'none') explainedNoneCount += 1
     else indirectCount += 1
     kvCacheEffectCount += 1
-    continue
+    return
   }
 
   const shortSentence = content.find(line => line.raw === 'None.' || /^None, as |^Indirectly, through /.test(line.raw))
   if (shortSentence !== undefined) {
     failures.push({ path: readme, message: `line ${shortSentence.index}: short Model Experience form requires an audited entry in SENTENCE_MODEL_EXPERIENCE` })
-    continue
+    return
   }
 
   const entryStarts = content
@@ -389,7 +390,7 @@ for (const packageJson of packageJsons) {
     .filter(entry => /^### \S/.test(entry.line.raw))
   if (entryStarts.length === 0 || entryStarts[0]?.index !== 0) {
     failures.push({ path: readme, message: 'must contain one or more complete model-context entries' })
-    continue
+    return
   }
 
   const modelContextEntries: ModelExperienceEntry[] = []
@@ -500,13 +501,13 @@ for (const packageJson of packageJsons) {
       verbatimBlocks: parsedFields.reduce((total, field) => total + field.verbatimBlocks, 0),
     })
   }
-  if (entryError) continue
+  if (entryError) return
 
   const promptWithoutVerbatim = modelContextEntries.find(entry => isDirectSystemPromptEntry(entry.title)
     && entry.modelViewVerbatimBlocks === 0)
   if (promptWithoutVerbatim !== undefined) {
     failures.push({ path: readme, message: `line ${promptWithoutVerbatim.heading.index}: system-prompt entry must contain a titled H5 plus verbatim \`markdown\` block under ${MODEL_VIEW_HEADING}` })
-    continue
+    return
   }
   const hasConcreteLiteral = modelContextEntries.some(entry => entry.verbatimBlocks > 0
     || entry.modelView.raw.includes('`')
@@ -514,7 +515,7 @@ for (const packageJson of packageJsons) {
     || toolCatalogLinkFragments(entry.modelView.raw).length > 0)
   if (!hasConcreteLiteral) {
     failures.push({ path: readme, message: 'structured Model Experience must ground at least one entry with inline code, a nested `markdown` block, or an anchored tool-catalog link' })
-    continue
+    return
   }
   let catalogError = false
   for (const entry of modelContextEntries) {
@@ -532,14 +533,16 @@ for (const packageJson of packageJsons) {
       break
     }
   }
-  if (catalogError) continue
+  if (catalogError) return
   verbatimBlockCount += modelContextEntries.reduce((total, entry) => total + entry.verbatimBlocks, 0)
   modelContextEntryCount += modelContextEntries.length
   systemPromptEntryCount += modelContextEntries.filter(entry => isDirectSystemPromptEntry(entry.title)).length
   toolSchemaEntryCount += modelContextEntries.filter(entry => /\bschemas?\b/i.test(entry.title)).length
   kvCacheEffectCount += modelContextEntries.length
   structuredCount += 1
-}
+}))
+
+failures.sort((a, b) => a.path.localeCompare(b.path))
 
 if (failures.length === 0) {
   console.log(`verify-package-readme-model-experience: ${packageJsons.length} README(s) checked (${omittedSectionCount} audited omissions, ${structuredCount} structured, ${modelContextEntryCount} model-context entries, ${kvCacheEffectCount} KV-cache fields, ${systemPromptEntryCount} fenced system-prompt entries, ${toolSchemaEntryCount} catalog-linked tool-schema entries, ${explainedNoneCount} explained none, ${indirectCount} indirect, ${verbatimBlockCount} verbatim markdown blocks), all conform.`)
